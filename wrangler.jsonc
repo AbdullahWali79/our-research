@@ -10,5 +10,7 @@
   "placement": { "region": "aws:us-east-2" },
   "observability": { "enabled": true },
   // Secrets stay in Cloudflare; a deploy must not remove variables set in the dashboard.
-  "keep_vars": true
+  "keep_vars": true,
+  // Public address used in links and emails (not a secret).
+  "vars": { "APP_URL": "https://our-research.abdullahwale.workers.dev" }
 }
