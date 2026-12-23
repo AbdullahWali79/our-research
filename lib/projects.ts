@@ -18,8 +18,19 @@ const SELECT = `SELECT p.*, a.name AS admin_name, h.name AS holder_name,
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 
-export const listProjects = (me: Member) =>
-  q<Project>(`${SELECT} ORDER BY p.deadline NULLS LAST, p.updated_at DESC`, [me.id]);
+/** Projects `me` may see; with `personId`, only those that person runs, holds or is in the team of. */
+export const listProjects = (me: Member, personId: string | null = null) =>
+  q<Project>(`${SELECT} AND ($2::uuid IS NULL OR p.admin_id = $2 OR p.holder_id = $2
+    OR EXISTS (SELECT 1 FROM project_members t WHERE t.project_id = p.id AND t.member_id = $2))
+    ORDER BY p.deadline NULLS LAST, p.updated_at DESC`, [me.id, personId]);
+
+export type Activity = { id: string; project_id: string; title: string; name: string; summary: string; created_at: Date };
+/** Latest history across the projects `me` may see; with `actorId`, only what that person did. */
+export const listActivity = (me: Member, actorId: string | null = null) =>
+  q<Activity>(`SELECT a.id, p.id AS project_id, p.title, actor.name, a.summary, a.created_at
+    FROM activity a JOIN projects p ON p.id = a.project_id JOIN members actor ON actor.id = a.actor_id
+    JOIN members me ON me.id = $1 AND me.status = 'active'
+    WHERE ${VISIBLE} AND ($2::uuid IS NULL OR a.actor_id = $2) ORDER BY a.created_at DESC LIMIT 8`, [me.id, actorId]);
 
 export async function getProject(me: Member, id: string) {
   if (!isUuid(id)) return null;

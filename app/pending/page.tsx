@@ -5,7 +5,7 @@ import { currentMember } from "@/lib/members";
 export default async function Pending() {
   const me = await currentMember();
   if (!me) redirect("/auth/sign-in");
-  if (me.status === "active") redirect("/projects");
+  if (me.status === "active") redirect("/dashboard");
   const [title, body] = me.status === "pending"
     ? ["Waiting for approval", "An admin has your request. Reload this page after they approve it."]
     : ["No access", "Your account is not active. Contact the superadmin if this is a mistake."];

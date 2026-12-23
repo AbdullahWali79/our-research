@@ -9,4 +9,4 @@ export default function handle(request: NextRequest) {
   refresh ??= getAuth().middleware({ loginUrl: "/auth/sign-in" });
   return refresh(request);
 }
-export const config = { matcher: ["/", "/projects/:path*", "/people/:path*", "/account", "/alerts", "/pending"] };
+export const config = { matcher: ["/", "/dashboard", "/projects/:path*", "/people/:path*", "/account", "/alerts", "/pending"] };

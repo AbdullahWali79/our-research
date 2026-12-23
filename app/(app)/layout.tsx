@@ -11,6 +11,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <LiveRoot url={process.env.NEON_REALTIME_URL!}>
       <header className="top"><div>
         <span className="name">Our Research Group</span>
+        <NavLink href="/dashboard">Dashboard</NavLink>
         <NavLink href="/projects">Projects</NavLink>
         {me.role !== "member" && <NavLink href="/people">People</NavLink>}
         <NavLink href="/alerts">{n ? `Alerts (${n})` : "Alerts"}</NavLink>

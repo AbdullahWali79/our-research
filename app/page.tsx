@@ -3,5 +3,5 @@ import { requireMember } from "@/lib/members";
 
 export default async function Home() {
   await requireMember();
-  redirect("/projects");
+  redirect("/dashboard");
 }
