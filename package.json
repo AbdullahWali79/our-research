@@ -9,6 +9,7 @@
     "@neon/functions": "^0.11.0",
     "@neon/realtime": "^0.3.0",
     "@neon/realtime-react": "^0.3.0",
+    "@opennextjs/cloudflare": "^1.21.2",
     "@vercel/functions": "^4.0.7",
     "ai": "^7.1.18",
     "next": "^16.5.3",
@@ -35,6 +36,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
   }
 }

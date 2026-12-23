@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "our-research",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "our-research" }],
+  // Run near the Neon database (aws-us-east-2) rather than near the visitor.
+  "placement": { "region": "aws:us-east-2" },
+  "observability": { "enabled": true },
+  // Secrets stay in Cloudflare; a deploy must not remove variables set in the dashboard.
+  "keep_vars": true
+}
