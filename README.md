@@ -4,7 +4,10 @@ Tracks research projects from topic to publication: who has each project, its st
 
 - **Superadmin**: adds people, makes admins, activates/deactivates anyone, sees every project.
 - **Admin**: starts projects, sets title, deadline, link and team, approves join requests, adds members.
-- **Member**: sees projects they are in; the person holding a project changes its stage and hands it over.
+- **Member**: sees projects they are in, marks their own task done; the person holding a project changes its stage and hands it over. The new holder accepts it or sends it back with a reason.
+- **Journal submissions**: one open at a time. A rejection returns the project to "Final draft" for the next journal; the old record stays.
+- **Stuck**: open, not waiting for a journal, no update for 7 days. The admin is alerted after 7 and 14 days.
+- **Deadline reminders**: daily from 3 days before to 3 days after, then weekly.
 
 Stack: Next.js on Vercel; Neon Postgres, Auth, Object Storage, Realtime, Functions (daily deadline reminders) and AI Gateway (summaries).
 

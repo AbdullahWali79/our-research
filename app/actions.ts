@@ -5,13 +5,13 @@ import { randomInt, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createLogin } from "@/lib/auth";
-import { q, tx } from "@/lib/db";
+import { q, tx, type Tx } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
 import { currentMember, type Member, type Role } from "@/lib/members";
 import { notify } from "@/lib/notify";
 import { canManage, canProgress, getProject, isUuid, saveTeam } from "@/lib/projects";
 import { siteUrl } from "@/lib/site";
-import { STAGES } from "@/lib/stages";
+import { NEXT_EVENTS, STAGES, SUBMISSION_EVENTS } from "@/lib/stages";
 import { MAX_FILE, objectSize, uploadUrl } from "@/lib/storage";
 
 export type Result = { error?: string; ok?: string; login?: { email: string; password: string; emailed: boolean } } | null;
@@ -39,18 +39,28 @@ async function run(fn: () => Promise<Result>): Promise<Result> {
 
 const str = (f: FormData, key: string, max: number) => String(f.get(key) ?? "").trim().slice(0, max);
 
+function dateOf(f: FormData, key: string, message: string) {
+  const date = str(f, key, 10) || null;
+  if (date && !(/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date)))) fail(message);
+  return date;
+}
+
 function projectFields(f: FormData) {
   const title = str(f, "title", 300) || fail("Give the project a title.");
   const url = str(f, "url", 2000) || null;
   if (url && !(URL.canParse(url) && /^https?:$/.test(new URL(url).protocol))) fail("The link must start with http:// or https://");
-  const deadline = str(f, "deadline", 10) || null;
-  if (deadline && !(/^\d{4}-\d{2}-\d{2}$/.test(deadline) && !Number.isNaN(Date.parse(deadline)))) fail("Pick a valid deadline.");
+  const deadline = dateOf(f, "deadline", "Pick a valid deadline.");
   const memberIds = [...new Set(f.getAll("members").filter(isUuid))];
   return { title, url, deadline, memberIds, description: str(f, "description", 10000) };
 }
 
 const taskOf = (f: FormData, memberId: string) => str(f, `task-${memberId}`, 500);
-const withTask = (text: string, task: string) => (task ? `${text}. Your responsibility: ${task}` : text);
+const dutyOf = (f: FormData, memberId: string) => {
+  const task = taskOf(f, memberId);
+  return { id: memberId, task, due: task ? dateOf(f, `due-${memberId}`, "Pick a valid task deadline.") : null };
+};
+const dutyText = (d: { task: string; due: string | null }) => (d.due ? `${d.task} (by ${d.due})` : d.task);
+const withTask = (text: string, d: { task: string; due: string | null }) => (d.task ? `${text}. Your responsibility: ${dutyText(d)}` : text);
 
 async function requireActive(ids: string[]) {
   const [{ n }] = await q<{ n: number }>("SELECT count(*)::int AS n FROM members WHERE id = ANY($1::uuid[]) AND status = 'active'", [ids]);
@@ -67,18 +77,19 @@ export async function createProject(_: Result, f: FormData): Promise<Result> {
     const holder = str(f, "holder", 36) || me.id;
     if (!isUuid(holder)) fail("Choose who starts the work.");
     const team = [...new Set([...p.memberIds, holder])].filter((m) => m !== me.id);
+    const duties = new Map(team.map((m) => [m, dutyOf(f, m)]));
     await requireActive([...team, me.id]);
     id = await tx(async (t) => {
       const [row] = await t<{ id: string }>(
-        `INSERT INTO projects (title, description, url, deadline, admin_id, holder_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-        [p.title, p.description, p.url, p.deadline, me.id, holder]);
-      await saveTeam(t, row.id, me.id, team.map((m) => ({ id: m, task: taskOf(f, m) })));
+        `INSERT INTO projects (title, description, url, deadline, admin_id, holder_id, handover_from) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [p.title, p.description, p.url, p.deadline, me.id, holder, holder === me.id ? null : me.id]);
+      await saveTeam(t, row.id, me.id, [...duties.values()]);
       await t("INSERT INTO activity (project_id, actor_id, summary, body) VALUES ($1,$2,'started the project',$3)", [row.id, me.id, str(f, "comment", 5000)]);
       return row.id;
     });
     const path = `/projects/${id}`;
-    if (holder !== me.id) await notify([holder], withTask(`${me.name} started "${p.title}" and handed it over to you`, taskOf(f, holder)), { projectId: id, path, note: str(f, "comment", 5000) });
-    for (const m of team.filter((m) => m !== holder)) await notify([m], withTask(`${me.name} shared "${p.title}" with you`, taskOf(f, m)), { projectId: id, path });
+    if (holder !== me.id) await notify([holder], withTask(`${me.name} started "${p.title}" and handed it over to you. Accept it or send it back`, duties.get(holder)!), { projectId: id, path, note: str(f, "comment", 5000) });
+    for (const m of team.filter((m) => m !== holder)) await notify([m], withTask(`${me.name} shared "${p.title}" with you`, duties.get(m)!), { projectId: id, path });
     return null;
   });
   if (result?.error) return result;
@@ -98,23 +109,155 @@ export async function editProject(id: string, _: Result, f: FormData): Promise<R
       if (!ok) fail("Choose an active admin.");
     }
     const team = p.memberIds.filter((m) => m !== adminId);
-    const before = new Map((await q<{ member_id: string; task: string }>("SELECT member_id, task FROM project_members WHERE project_id = $1", [id])).map((r) => [r.member_id, r.task]));
+    const duties = new Map(team.map((m) => [m, dutyOf(f, m)]));
+    const before = new Map((await q<{ member_id: string; task: string; due: string | null }>("SELECT member_id, task, task_deadline AS due FROM project_members WHERE project_id = $1", [id])).map((r) => [r.member_id, dutyText(r)]));
     const added = team.filter((m) => !before.has(m));
-    const retasked = team.filter((m) => before.has(m) && taskOf(f, m) && taskOf(f, m) !== before.get(m));
+    const retasked = team.filter((m) => before.has(m) && duties.get(m)!.task && dutyText(duties.get(m)!) !== before.get(m));
     await requireActive(added);
     await tx(async (t) => {
       const [now] = await t<{ holder_id: string }>("SELECT holder_id FROM projects WHERE id = $1 FOR UPDATE", [id]);
       if (now.holder_id !== adminId && !team.includes(now.holder_id)) fail("The person holding the project must stay in the team. Hand it over first.");
       await t(`UPDATE projects SET title=$2, description=$3, url=$4, deadline=$5, admin_id=$6, updated_at=now() WHERE id=$1`,
         [id, p.title, p.description, p.url, p.deadline, adminId]);
-      await saveTeam(t, id, me.id, team.map((m) => ({ id: m, task: taskOf(f, m) })));
+      await saveTeam(t, id, me.id, [...duties.values()]);
       await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,'edited the project details')", [id, me.id]);
     });
     const opts = { projectId: id, path: `/projects/${id}` };
-    for (const m of added.filter((m) => m !== me.id)) await notify([m], withTask(`${me.name} shared "${p.title}" with you`, taskOf(f, m)), opts);
-    for (const m of retasked.filter((m) => m !== me.id)) await notify([m], `${me.name} set your responsibility in "${p.title}": ${taskOf(f, m)}`, opts);
+    for (const m of added.filter((m) => m !== me.id)) await notify([m], withTask(`${me.name} shared "${p.title}" with you`, duties.get(m)!), opts);
+    for (const m of retasked.filter((m) => m !== me.id)) await notify([m], `${me.name} set your responsibility in "${p.title}": ${dutyText(duties.get(m)!)}`, opts);
     if (adminId !== project.admin_id) await notify([adminId], `You are now the admin of "${p.title}"`, { projectId: id, path: `/projects/${id}` });
     return { ok: "Saved" };
+  });
+}
+
+type Locked = { stage: string; holder_id: string; admin_id: string; handover_from: string | null; title: string };
+const LOCK = "SELECT stage, holder_id, admin_id, handover_from, title FROM projects WHERE id = $1 FOR UPDATE";
+
+/** The new holder accepts the project, or returns it with a reason to whoever handed it over. */
+export async function answerHandover(id: string, answer: "accept" | "return", _: Result, f: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    if (!(await getProject(me, id))) fail("Project not found.");
+    const reason = str(f, "reason", 5000);
+    if (answer !== "accept" && answer !== "return") fail("Unknown answer.");
+    if (answer === "return" && !reason) fail("Write why you are sending it back.");
+    const done = await tx(async (t) => {
+      const [p] = await t<Locked>(LOCK, [id]);
+      if (p.holder_id !== me.id || !p.handover_from) return fail("This handover was already answered.");
+      let back = me.id;
+      if (answer === "return") {
+        // Whoever handed it over may have left the team since; the project's admin takes it then.
+        const [sender] = await t<{ id: string }>(
+          `SELECT id FROM members m WHERE id = $1 AND status = 'active'
+             AND (id = $3 OR EXISTS (SELECT 1 FROM project_members WHERE project_id = $2 AND member_id = m.id))`, [p.handover_from, id, p.admin_id]);
+        back = sender?.id ?? p.admin_id;
+        if (back === me.id) fail("There is nobody to send it back to. Accept it, then hand it over to someone in the team.");
+      }
+      const [to] = await t<{ name: string }>("SELECT name FROM members WHERE id = $1", [back]);
+      await t("UPDATE projects SET holder_id = $2, handover_from = NULL, updated_at = now() WHERE id = $1", [id, back]);
+      await t("INSERT INTO activity (project_id, actor_id, summary, body) VALUES ($1,$2,$3,$4)",
+        [id, me.id, answer === "accept" ? "accepted the project" : `sent it back to ${to.name}`, answer === "accept" ? "" : reason]);
+      return { ...p, back };
+    });
+    const accepted = answer === "accept";
+    await notify([accepted ? done.handover_from! : done.back, done.admin_id].filter((m) => m !== me.id),
+      accepted ? `${me.name} accepted "${done.title}"` : `${me.name} sent "${done.title}" back`, { projectId: id, path: `/projects/${id}`, note: accepted ? "" : reason });
+    return { ok: accepted ? "Accepted" : "Sent back" };
+  });
+}
+
+/** A member marks their own task done or open again; the project's admin can do it for anyone. */
+export async function setTask(id: string, memberId: string, done: boolean, _: Result, __: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    const p = (await getProject(me, id)) ?? fail("Project not found.");
+    if (!isUuid(memberId) || (memberId !== me.id && !canManage(me, p))) fail("Only the person or the project's admin can change this task.");
+    const name = await tx(async (t) => {
+      const [task] = await t<{ name: string }>(
+        `UPDATE project_members pm SET task_done_at = CASE WHEN $3::boolean THEN now() END FROM members m
+         WHERE m.id = pm.member_id AND pm.project_id = $1 AND pm.member_id = $2 AND pm.task <> '' AND (pm.task_done_at IS NULL) = $3::boolean RETURNING m.name`,
+        [id, memberId, done === true]);
+      if (!task) return fail("This task was already changed. Reload the page.");
+      const whose = memberId === me.id ? "their task" : `${task.name}'s task`;
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, done ? `marked ${whose} done` : `opened ${whose} again`]);
+      await t("UPDATE projects SET updated_at = now() WHERE id = $1", [id]);
+      return task.name;
+    });
+    const what = `${memberId === me.id ? "their task" : `${name}'s task`} in "${p.title}"`;
+    await notify([p.admin_id, memberId].filter((m) => m !== me.id), done ? `${me.name} marked ${what} done` : `${me.name} opened ${what} again`, { projectId: id, path: `/projects/${id}` });
+    return { ok: done ? "Marked done" : "Opened again" };
+  });
+}
+
+/* ---------- journal submissions ---------- */
+
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Karachi" });
+function pastDate(f: FormData, key: string) {
+  const date = dateOf(f, key, "Pick a valid date.") ?? fail("Pick a date.");
+  if (date > today()) fail("The date can't be in the future.");
+  return date;
+}
+const submissionFields = (f: FormData) => ({
+  journal: str(f, "journal", 300) || fail("Enter the journal's name."), manuscript: str(f, "manuscript", 100), on: pastDate(f, "submitted_on"),
+});
+
+/** Locks the project, checks the person may work on it, runs `fn`, writes the history line and tells the team. */
+async function onSubmission(id: string, fn: (t: Tx, p: Locked, me: Member) => Promise<{ summary: string; stage?: string; note?: string }>): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    if (!(await getProject(me, id))) fail("Project not found.");
+    const done = await tx(async (t) => {
+      const [p] = await t<Locked>(LOCK, [id]);
+      if (!canProgress(me, p as never)) fail("Only the project's admin or the person holding it can change its submissions.");
+      const r = await fn(t, p, me);
+      await t("UPDATE projects SET stage = coalesce($2, stage), updated_at = now() WHERE id = $1", [id, r.stage ?? null]);
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, r.summary]);
+      const team = await t<{ member_id: string }>("SELECT member_id FROM project_members WHERE project_id = $1", [id]);
+      return { ...r, title: p.title, people: [p.admin_id, ...team.map((m) => m.member_id)].filter((m) => m !== me.id) };
+    });
+    if (done.stage) await notify(done.people, `${me.name} updated "${done.title}": ${done.summary}`, { projectId: id, path: `/projects/${id}`, note: done.note });
+    return { ok: "Saved" };
+  });
+}
+
+export async function addSubmission(id: string, _: Result, f: FormData): Promise<Result> {
+  return onSubmission(id, async (t, p, me) => {
+    const s = submissionFields(f);
+    if (["accepted", "published", "cancelled"].includes(p.stage)) fail(`This project is ${STAGES[p.stage].toLowerCase()}. Change its stage first.`);
+    const [open] = await t<{ journal: string }>("SELECT journal FROM submissions WHERE project_id = $1 AND status = ANY($2::text[])", [id, Object.keys(NEXT_EVENTS)]);
+    if (open) fail(`It is still with ${open.journal}. Record that journal's decision first.`);
+    await t("INSERT INTO submissions (project_id, journal, manuscript_id, submitted_on, created_by) VALUES ($1,$2,$3,$4,$5)", [id, s.journal, s.manuscript, s.on, me.id]);
+    return { summary: `submitted it to ${s.journal}`, stage: "submitted" };
+  });
+}
+
+/** Corrects a submission, for example when the journal sends the manuscript ID later. */
+export async function editSubmission(id: string, submissionId: string, _: Result, f: FormData): Promise<Result> {
+  return onSubmission(id, async (t) => {
+    const s = submissionFields(f);
+    if (!isUuid(submissionId)) fail("Submission not found.");
+    const [early] = await t("SELECT 1 FROM submission_events WHERE submission_id = $1 AND happened_on < $2::date LIMIT 1", [submissionId, s.on]);
+    if (early) fail("The submission date can't be after its first decision.");
+    const [row] = await t("UPDATE submissions SET journal = $3, manuscript_id = $4, submitted_on = $5 WHERE id = $1 AND project_id = $2 RETURNING id", [submissionId, id, s.journal, s.manuscript, s.on]);
+    if (!row) fail("Submission not found.");
+    return { summary: `corrected the submission to ${s.journal}` };
+  });
+}
+
+export async function recordDecision(id: string, submissionId: string, _: Result, f: FormData): Promise<Result> {
+  return onSubmission(id, async (t, _p, me) => {
+    const kind = str(f, "kind", 40), on = pastDate(f, "happened_on"), comments = str(f, "comments", 20000);
+    if (!isUuid(submissionId)) fail("Submission not found.");
+    const [s] = await t<{ journal: string; status: string; since: string }>(
+      `SELECT journal, status, greatest(submitted_on, (SELECT max(happened_on) FROM submission_events WHERE submission_id = s.id)) AS since
+       FROM submissions s WHERE id = $1 AND project_id = $2`, [submissionId, id]);
+    if (!s) return fail("Submission not found.");
+    if (!NEXT_EVENTS[s.status]?.includes(kind)) return fail("Choose what happened from the list. If someone else just updated this, reload the page.");
+    if (on < s.since) fail(`The date can't be before ${s.since}, the last step of this submission.`);
+    await t("INSERT INTO submission_events (submission_id, kind, happened_on, comments, actor_id) VALUES ($1,$2,$3,$4,$5)", [submissionId, kind, on, comments, me.id]);
+    await t("UPDATE submissions SET status = $2 WHERE id = $1", [submissionId, kind === "resubmitted" ? "under_review" : kind]);
+    const { label, stage } = SUBMISSION_EVENTS[kind];
+    return { summary: kind === "resubmitted" ? `sent the revision back to ${s.journal}` : `recorded a decision from ${s.journal}: ${label}`, stage, note: comments };
   });
 }
 
@@ -128,7 +271,8 @@ export async function updateProgress(id: string, _: Result, f: FormData): Promis
     if (!Object.hasOwn(STAGES, stage)) fail("Choose a stage from the list.");
     if (!isUuid(holder)) fail("Choose who has the project.");
     const done = await tx(async (t) => {
-      const [p] = await t<{ stage: string; holder_id: string; admin_id: string; title: string }>("SELECT stage, holder_id, admin_id, title FROM projects WHERE id = $1 FOR UPDATE", [id]);
+      const [p] = await t<Locked>(LOCK, [id]);
+      if (p.holder_id === me.id && p.handover_from && !canManage(me, p as never)) fail("Accept the project first.");
       if (!canProgress(me, p as never)) fail("Only the project's admin or the person holding it can update its progress.");
       const moved = stage !== p.stage, handed = holder !== p.holder_id;
       if (!moved && !handed) fail("Change the stage or the person first. To add a note only, use Comment.");
@@ -137,12 +281,14 @@ export async function updateProgress(id: string, _: Result, f: FormData): Promis
            AND ($1 = $3 OR EXISTS (SELECT 1 FROM project_members WHERE project_id = $2 AND member_id = m.id))`, [holder, id, p.admin_id]);
       if (handed && !next) fail("That person is not an active member of this project.");
       const summary = [moved && `moved it from ${STAGES[p.stage]} to ${STAGES[stage]}`, handed && `handed it over to ${next.name}`].filter(Boolean).join(" and ");
-      await t("UPDATE projects SET stage = $2, holder_id = $3, updated_at = now() WHERE id = $1", [id, stage, holder]);
+      // A new holder has to accept. Working on it yourself, or taking it yourself, counts as accepting.
+      const from = holder === me.id ? null : handed ? me.id : p.handover_from;
+      await t("UPDATE projects SET stage = $2, holder_id = $3, handover_from = $4, updated_at = now() WHERE id = $1", [id, stage, holder, from]);
       await t("INSERT INTO activity (project_id, actor_id, summary, body) VALUES ($1,$2,$3,$4)", [id, me.id, summary, note]);
       return { ...p, handed, moved };
     });
     const opts = { projectId: id, path: `/projects/${id}`, note };
-    if (done.handed && holder !== me.id) await notify([holder], `${me.name} handed "${done.title}" over to you (${STAGES[stage]})`, opts);
+    if (done.handed && holder !== me.id) await notify([holder], `${me.name} handed "${done.title}" over to you (${STAGES[stage]}). Accept it or send it back`, opts);
     if (done.admin_id !== me.id && done.admin_id !== holder)
       await notify([done.admin_id], `${me.name} updated "${done.title}": ${STAGES[stage]}`, opts);
     return { ok: "Progress updated" };

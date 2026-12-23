@@ -1,10 +1,13 @@
 import "server-only";
 import { q, type Tx } from "./db";
 import type { Member } from "./members";
+import { DONE } from "./stages";
 
 export type Project = {
   id: string; title: string; description: string; url: string | null; deadline: string | null; stage: string;
   admin_id: string; holder_id: string; admin_name: string; holder_name: string; days_left: number | null; updated_at: Date;
+  /** Days since anything happened, and who handed it over while the holder has not accepted yet. */
+  quiet_days: number; handover_from: string | null;
   /** Filled by listProjects for the person asked about: whether it was shared with them, by whom, and their task. */
   shared?: boolean; shared_by?: string | null; shared_at?: Date | null; task?: string | null;
 };
@@ -13,7 +16,8 @@ export type Project = {
 const VISIBLE = `(me.role = 'superadmin' OR p.admin_id = me.id
   OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.member_id = me.id))`;
 const select = (columns = "", joins = "") => `SELECT p.*, a.name AS admin_name, h.name AS holder_name,
-    p.deadline - (now() AT TIME ZONE 'Asia/Karachi')::date AS days_left${columns}
+    p.deadline - (now() AT TIME ZONE 'Asia/Karachi')::date AS days_left,
+    (now() AT TIME ZONE 'Asia/Karachi')::date - (p.updated_at AT TIME ZONE 'Asia/Karachi')::date AS quiet_days${columns}
   FROM projects p ${joins} JOIN members me ON me.id = $1 AND me.status = 'active'
   JOIN members a ON a.id = p.admin_id JOIN members h ON h.id = p.holder_id WHERE ${VISIBLE}`;
 
@@ -36,22 +40,36 @@ export const listActivity = (me: Member, actorId: string | null = null) =>
     JOIN members me ON me.id = $1 AND me.status = 'active'
     WHERE ${VISIBLE} AND ($2::uuid IS NULL OR a.actor_id = $2) ORDER BY a.created_at DESC LIMIT 8`, [me.id, actorId]);
 
+export type Task = { project_id: string; title: string; member_id: string; name: string; task: string; task_deadline: string | null; days_left: number | null };
+/** Tasks not done yet in open projects `me` may see; with `personId`, only that person's. */
+export const listOpenTasks = (me: Member, personId: string | null = null) =>
+  q<Task>(`SELECT p.id AS project_id, p.title, t.member_id, m.name, t.task, t.task_deadline,
+      t.task_deadline - (now() AT TIME ZONE 'Asia/Karachi')::date AS days_left
+    FROM project_members t JOIN projects p ON p.id = t.project_id JOIN members m ON m.id = t.member_id
+    JOIN members me ON me.id = $1 AND me.status = 'active'
+    WHERE ${VISIBLE} AND t.task <> '' AND t.task_done_at IS NULL AND p.stage <> ALL($3::text[])
+      AND ($2::uuid IS NULL OR t.member_id = $2)
+    ORDER BY t.task_deadline NULLS LAST, p.title, m.name`, [me.id, personId, [...DONE, "on_hold"]]);
+
 export async function getProject(me: Member, id: string) {
   if (!isUuid(id)) return null;
   return (await q<Project>(`${select()} AND p.id = $2`, [me.id, id]))[0] ?? null;
 }
 
-/** Makes `team` the project's team. People already in it keep who shared it with them and when. */
-export async function saveTeam(t: Tx, projectId: string, sharedBy: string, team: { id: string; task: string }[]) {
+/** Makes `team` the project's team. People already in it keep who shared it with them and when; a reworded task is open again. */
+export async function saveTeam(t: Tx, projectId: string, sharedBy: string, team: { id: string; task: string; due: string | null }[]) {
   const ids = team.map((m) => m.id);
   await t("DELETE FROM project_members WHERE project_id = $1 AND member_id <> ALL($2::uuid[])", [projectId, ids]);
-  await t(`INSERT INTO project_members (project_id, member_id, added_by, task)
-    SELECT $1, x.id, $2, x.task FROM unnest($3::uuid[], $4::text[]) AS x(id, task)
-    ON CONFLICT (project_id, member_id) DO UPDATE SET task = excluded.task`, [projectId, sharedBy, ids, team.map((m) => m.task)]);
+  await t(`INSERT INTO project_members (project_id, member_id, added_by, task, task_deadline)
+    SELECT $1, x.id, $2, x.task, x.due FROM unnest($3::uuid[], $4::text[], $5::date[]) AS x(id, task, due)
+    ON CONFLICT (project_id, member_id) DO UPDATE SET task = excluded.task, task_deadline = excluded.task_deadline,
+      task_done_at = CASE WHEN project_members.task = excluded.task THEN project_members.task_done_at END`,
+    [projectId, sharedBy, ids, team.map((m) => m.task), team.map((m) => m.due)]);
 }
 
 export const canManage = (me: Member, p: Project) => me.role === "superadmin" || p.admin_id === me.id;
-export const canProgress = (me: Member, p: Project) => canManage(me, p) || p.holder_id === me.id;
+/** The holder works on it only after accepting the handover. */
+export const canProgress = (me: Member, p: Project) => canManage(me, p) || (p.holder_id === me.id && !p.handover_from);
 
 // Live queries only carry ids and timestamps; a change makes the page re-read through the checks above.
 export const liveProjects = {

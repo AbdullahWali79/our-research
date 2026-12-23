@@ -1,12 +1,17 @@
 import Link from "next/link";
 import type { Project } from "@/lib/projects";
+import { isStuck } from "@/lib/filters";
 import { DONE, STAGE_GROUPS, STAGES, stageGroup } from "@/lib/stages";
 
 export function Deadline({ p }: { p: Project }) {
   if (!p.deadline) return <span className="soft">No deadline</span>;
-  const date = new Date(`${p.deadline}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-  const d = p.days_left ?? 0;
-  if (DONE.includes(p.stage)) return <span>{date}</span>;
+  return <Due date={p.deadline} days={DONE.includes(p.stage) ? null : p.days_left} />;
+}
+
+/** A date with how long is left; without `days`, only the date. */
+export function Due({ date: iso, days: d }: { date: string; days: number | null }) {
+  const date = new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  if (d === null) return <span>{date}</span>;
   const left = d < 0 ? `${-d} day${d === -1 ? "" : "s"} late` : d === 0 ? "due today" : `${d} day${d === 1 ? "" : "s"} left`;
   return <span>{date}<br /><span className={d < 0 ? "late small" : d <= 3 ? "soon small" : "soft small"}>{left}</span></span>;
 }
@@ -30,8 +35,8 @@ export function ProjectList({ projects, empty }: { projects: Project[]; empty: s
               <div>Responsibility: {p.task || <span className="soft">not written yet</span>}</div>
             </div>}
           </div>
-          <div>{STAGES[p.stage]}<Track stage={p.stage} /></div>
-          <div><span className="soft small">With </span>{p.holder_name}</div>
+          <div>{STAGES[p.stage]}<Track stage={p.stage} />{isStuck(p) && <div className="soon small">Stuck: no update for {p.quiet_days} days</div>}</div>
+          <div><span className="soft small">With </span>{p.holder_name}{p.handover_from && <div className="soon small">Not accepted yet</div>}</div>
           <Deadline p={p} />
         </li>
       ))}

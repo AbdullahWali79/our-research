@@ -1,9 +1,12 @@
 import type { Project } from "./projects";
-import { DONE, STAGE_GROUPS, stageGroup } from "./stages";
+import { DONE, STAGE_GROUPS, stageGroup, STUCK_AFTER, WITH_JOURNAL } from "./stages";
+
+/** Open, not waiting for a journal, and nothing happened for a week. lib/reminders.ts alerts the admin by the same rule. */
+export const isStuck = (p: Project) => p.quiet_days >= STUCK_AFTER && ![...DONE, ...WITH_JOURNAL, "on_hold"].includes(p.stage);
 
 /** Filters shared by the dashboard and the projects page, so a number and the list behind it always agree. */
 export const SHOW: [key: string, label: string][] = [
-  ["", "All projects"], ["own", "My projects"], ["shared", "Shared with me"], ["mine", "With me now"], ["late", "Late"], ["soon", "Due in 7 days"],
+  ["", "All projects"], ["own", "My projects"], ["shared", "Shared with me"], ["mine", "With me now"], ["late", "Late"], ["soon", "Due in 7 days"], ["stuck", "Stuck"],
   ...STAGE_GROUPS.map((g): [string, string] => [g.label, g.label]),
 ];
 
@@ -19,6 +22,7 @@ export function showProjects(projects: Project[], show: string, holderId: string
   if (show === "mine") return projects.filter((p) => p.holder_id === holderId);
   if (show === "late") return projects.filter((p) => (due(p) ?? 0) < 0);
   if (show === "soon") return projects.filter((p) => { const d = due(p); return d !== null && d >= 0 && d <= 7; });
+  if (show === "stuck") return projects.filter(isStuck);
   return projects.filter((p) => stageGroup(p.stage) === show);
 }
 

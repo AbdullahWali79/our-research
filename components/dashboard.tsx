@@ -1,21 +1,21 @@
 import Link from "next/link";
 import { projectsHref, showLabel, showProjects } from "@/lib/filters";
-import type { Activity, Project } from "@/lib/projects";
+import type { Activity, Project, Task } from "@/lib/projects";
 import { DONE, STAGE_GROUPS } from "@/lib/stages";
-import { ProjectList } from "./project-list";
+import { Due, ProjectList } from "./project-list";
 
 export type GroupPerson = { id: string; name: string; href: string };
 type Props = {
-  projects: Project[]; activity: Activity[]; holder: { id: string; name: string; role: string };
+  projects: Project[]; activity: Activity[]; tasks: Task[]; holder: { id: string; name: string; role: string };
   /** Set when looking at someone else's dashboard; every link then stays on that person's projects. */
   personId?: string; people?: GroupPerson[];
 };
 
 const when = (d: Date) => d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Karachi" });
 
-export function Dashboard({ projects, activity, holder, personId, people }: Props) {
+export function Dashboard({ projects, activity, tasks, holder, personId, people }: Props) {
   const pick = (show: string, id = holder.id) => showProjects(projects, show, id);
-  const tiles = ["", "own", "shared", "mine", "late", "soon"].filter((key) => key !== "own" || holder.role !== "member"); // members never run projects
+  const tiles = ["", "own", "shared", "mine", "late", "soon", "stuck"].filter((key) => key !== "own" || holder.role !== "member"); // members never run projects
   const shared = pick("shared");
   const stages = STAGE_GROUPS.map((g) => {
     const inGroup = pick(g.label);
@@ -29,7 +29,7 @@ export function Dashboard({ projects, activity, holder, personId, people }: Prop
       <nav className="tiles" aria-label="Project totals">
         {tiles.map((show) => {
           const n = pick(show).length;
-          return <Link key={show} className="tile" href={projectsHref(show, personId)}><b className={show === "late" && n ? "late" : ""}>{n}</b>{showLabel(show, personId && holder.name)}</Link>;
+          return <Link key={show} className="tile" href={projectsHref(show, personId)}><b className={!n ? "" : show === "late" ? "late" : show === "stuck" ? "soon" : ""}>{n}</b>{showLabel(show, personId && holder.name)}</Link>;
         })}
       </nav>
       <div className="halves">
@@ -50,6 +50,11 @@ export function Dashboard({ projects, activity, holder, personId, people }: Prop
       {shared.length > 0 && <section className="sheet">
         <div className="split" style={{ marginBottom: 14 }}><h2>{showLabel("shared", personId && holder.name)}</h2>{shared.length > 5 && <Link href={projectsHref("shared", personId)}>Show all {shared.length}</Link>}</div>
         <ProjectList projects={shared.slice(0, 5)} empty="" /></section>}
+      {tasks.length > 0 && <section className="sheet"><h2>Tasks not done yet ({tasks.length})</h2>
+        <ul className="list">{tasks.slice(0, 10).map((t) => (
+          <li key={t.project_id + t.member_id} className="person"><div>{t.task}<div className="small"><Link href={`/projects/${t.project_id}`}>{t.title}</Link></div></div>
+            <span>{t.name}</span>{t.task_deadline ? <Due date={t.task_deadline} days={t.days_left} /> : <span className="soft">No deadline</span>}</li>
+        ))}</ul>{tasks.length > 10 && <p className="soft small" style={{ marginTop: 14 }}>Showing the 10 most urgent.</p>}</section>}
       <section className="sheet"><h2>Next deadlines</h2><ProjectList projects={next} empty="No open project has a deadline." /></section>
       {people && people.length > 0 && (
         <section className="sheet"><h2>Who has what</h2>
