@@ -15,7 +15,7 @@ export default async function Person({ params }: { params: Promise<{ id: string 
   const runs = all.filter((p) => p.admin_id === id), holds = all.filter((p) => p.holder_id === id);
   return (
     <>
-      <title>{`${m.name} | Our Research`}</title>
+      <title>{`${m.name} | Our Research Group`}</title>
       <div className="head"><div><h1>{m.name}</h1><p className="soft">{m.email}, {m.role}, {m.status}</p></div>
         {m.role !== "superadmin" && (m.status === "active" || m.status === "inactive") && <Buttons action={setMember.bind(null, id)} options={[
           m.role === "admin" ? { change: "make-member", label: "Make member", plain: true } : { change: "make-admin", label: "Make admin", plain: true },

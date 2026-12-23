@@ -1,4 +1,4 @@
-# Our Research
+# Our Research Group
 
 Tracks research projects from topic to publication: who has each project, its stage, deadline, files and history.
 

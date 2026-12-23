@@ -12,11 +12,11 @@ export async function sendMail(to: string, subject: string, lines: string[], lin
   });
   try {
     await transport.sendMail({
-      from: `"Our Research" <${process.env.SMTP_USER}>`,
+      from: `"Our Research Group" <${process.env.SMTP_USER}>`,
       to,
       subject: subject.replace(/[\r\n]+/g, " "),
       text: [...lines, ...(link ? [link] : [])].join("\n\n"),
-      html: lines.map((l) => `<p>${esc(l)}</p>`).join("") + (link ? `<p><a href="${esc(link)}">Open Our Research</a></p>` : ""),
+      html: lines.map((l) => `<p>${esc(l)}</p>`).join("") + (link ? `<p><a href="${esc(link)}">Open Our Research Group</a></p>` : ""),
     });
     return true;
   } catch (e) {

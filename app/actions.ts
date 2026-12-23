@@ -233,11 +233,11 @@ export async function addMember(_: Result, f: FormData): Promise<Result> {
     await q("INSERT INTO members (email, name, role, status, added_by) VALUES ($1,$2,$3,'active',$4)", [email, name, role, me.id]);
     const site = siteUrl();
     if (login) {
-      await sendMail(email, "You were added to Our Research", [`${me.name} added you. Sign in with your existing password.`], `${site}/auth/sign-in`);
+      await sendMail(email, "You were added to Our Research Group", [`${me.name} added you. Sign in with your existing password.`], `${site}/auth/sign-in`);
       return { ok: `${name} was added. They already have a login and can use their existing password.` };
     }
-    const emailed = await sendMail(email, "Your Our Research login",
-      [`${me.name} added you to Our Research.`, `Email: ${email}`, `Temporary password: ${password}`,
+    const emailed = await sendMail(email, "Your Our Research Group login",
+      [`${me.name} added you to Our Research Group.`, `Email: ${email}`, `Temporary password: ${password}`,
         "The first sign-in asks for a code sent to this address. Change the password afterwards under Account."], `${site}/auth/sign-in`);
     return { ok: `${name} was added.`, login: { email, password, emailed } };
   });
@@ -252,7 +252,7 @@ export async function setMember(id: string, _: Result, f: FormData): Promise<Res
     if (m.status === "pending" && (change === "approve" || change === "reject")) {
       const status = change === "approve" ? "active" : "rejected";
       const updated = await q("UPDATE members SET status = $2, added_by = $3 WHERE id = $1 AND status = 'pending' RETURNING id", [id, status, me.id]);
-      if (updated.length && status === "active") await notify([id], "Your request to join Our Research was approved", { path: "/projects" });
+      if (updated.length && status === "active") await notify([id], "Your request to join Our Research Group was approved", { path: "/projects" });
       return { ok: status === "active" ? `${m.name} can now use the site.` : `${m.name}'s request was rejected.` };
     }
     if (me.role !== "superadmin") fail("Only the superadmin can do this.");

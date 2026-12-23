@@ -30,7 +30,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const team = people.filter((m) => m.in_team || m.id === p.admin_id);
   return (
     <>
-      <title>{`${p.title} | Our Research`}</title>
+      <title>{`${p.title} | Our Research Group`}</title>
       <div className="head"><h1>{p.title}</h1></div>
       <div className="cols">
         <div>
