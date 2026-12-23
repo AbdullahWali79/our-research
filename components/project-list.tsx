@@ -11,6 +11,8 @@ export function Deadline({ p }: { p: Project }) {
   return <span>{date}<br /><span className={d < 0 ? "late small" : d <= 3 ? "soon small" : "soft small"}>{left}</span></span>;
 }
 
+export const shortDate = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Karachi" });
+
 export function Track({ stage }: { stage: string }) {
   const at = STAGE_GROUPS.findIndex((g) => g.label === stageGroup(stage));
   return <div className={["on_hold", "rejected", "cancelled"].includes(stage) ? "track stopped" : "track"} aria-hidden>{STAGE_GROUPS.map((g, i) => <i key={g.label} className={i <= at ? "on" : ""} />)}</div>;
@@ -22,7 +24,12 @@ export function ProjectList({ projects, empty }: { projects: Project[]; empty: s
     <ul className="list">
       {projects.map((p) => (
         <li key={p.id} className="proj">
-          <div><Link href={`/projects/${p.id}`}>{p.title}</Link><div className="soft small">Admin: {p.admin_name}</div></div>
+          <div><Link href={`/projects/${p.id}`}>{p.title}</Link><div className="soft small">Admin: {p.admin_name}</div>
+            {p.shared && <div className="small">
+              {p.shared_by && <div>Shared by <b>{p.shared_by}</b>{p.shared_at && <span className="soft">, {shortDate(p.shared_at)}</span>}</div>}
+              <div>Responsibility: {p.task || <span className="soft">not written yet</span>}</div>
+            </div>}
+          </div>
           <div>{STAGES[p.stage]}<Track stage={p.stage} /></div>
           <div><span className="soft small">With </span>{p.holder_name}</div>
           <Deadline p={p} />

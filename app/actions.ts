@@ -9,7 +9,7 @@ import { q, tx } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
 import { currentMember, type Member, type Role } from "@/lib/members";
 import { notify } from "@/lib/notify";
-import { canManage, canProgress, getProject, isUuid } from "@/lib/projects";
+import { canManage, canProgress, getProject, isUuid, saveTeam } from "@/lib/projects";
 import { siteUrl } from "@/lib/site";
 import { STAGES } from "@/lib/stages";
 import { MAX_FILE, objectSize, uploadUrl } from "@/lib/storage";
@@ -49,6 +49,9 @@ function projectFields(f: FormData) {
   return { title, url, deadline, memberIds, description: str(f, "description", 10000) };
 }
 
+const taskOf = (f: FormData, memberId: string) => str(f, `task-${memberId}`, 500);
+const withTask = (text: string, task: string) => (task ? `${text}. Your responsibility: ${task}` : text);
+
 async function requireActive(ids: string[]) {
   const [{ n }] = await q<{ n: number }>("SELECT count(*)::int AS n FROM members WHERE id = ANY($1::uuid[]) AND status = 'active'", [ids]);
   if (n !== new Set(ids).size) fail("One of the selected people is no longer active.");
@@ -69,13 +72,13 @@ export async function createProject(_: Result, f: FormData): Promise<Result> {
       const [row] = await t<{ id: string }>(
         `INSERT INTO projects (title, description, url, deadline, admin_id, holder_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
         [p.title, p.description, p.url, p.deadline, me.id, holder]);
-      await t("INSERT INTO project_members SELECT $1, unnest($2::uuid[])", [row.id, team]);
+      await saveTeam(t, row.id, me.id, team.map((m) => ({ id: m, task: taskOf(f, m) })));
       await t("INSERT INTO activity (project_id, actor_id, summary, body) VALUES ($1,$2,'started the project',$3)", [row.id, me.id, str(f, "comment", 5000)]);
       return row.id;
     });
     const path = `/projects/${id}`;
-    if (holder !== me.id) await notify([holder], `${me.name} started "${p.title}" and handed it over to you`, { projectId: id, path, note: str(f, "comment", 5000) });
-    await notify(team.filter((m) => m !== holder), `${me.name} added you to "${p.title}"`, { projectId: id, path });
+    if (holder !== me.id) await notify([holder], withTask(`${me.name} started "${p.title}" and handed it over to you`, taskOf(f, holder)), { projectId: id, path, note: str(f, "comment", 5000) });
+    for (const m of team.filter((m) => m !== holder)) await notify([m], withTask(`${me.name} shared "${p.title}" with you`, taskOf(f, m)), { projectId: id, path });
     return null;
   });
   if (result?.error) return result;
@@ -95,19 +98,21 @@ export async function editProject(id: string, _: Result, f: FormData): Promise<R
       if (!ok) fail("Choose an active admin.");
     }
     const team = p.memberIds.filter((m) => m !== adminId);
-    const before = (await q<{ member_id: string }>("SELECT member_id FROM project_members WHERE project_id = $1", [id])).map((r) => r.member_id);
-    const added = team.filter((m) => !before.includes(m));
+    const before = new Map((await q<{ member_id: string; task: string }>("SELECT member_id, task FROM project_members WHERE project_id = $1", [id])).map((r) => [r.member_id, r.task]));
+    const added = team.filter((m) => !before.has(m));
+    const retasked = team.filter((m) => before.has(m) && taskOf(f, m) && taskOf(f, m) !== before.get(m));
     await requireActive(added);
     await tx(async (t) => {
       const [now] = await t<{ holder_id: string }>("SELECT holder_id FROM projects WHERE id = $1 FOR UPDATE", [id]);
       if (now.holder_id !== adminId && !team.includes(now.holder_id)) fail("The person holding the project must stay in the team. Hand it over first.");
       await t(`UPDATE projects SET title=$2, description=$3, url=$4, deadline=$5, admin_id=$6, updated_at=now() WHERE id=$1`,
         [id, p.title, p.description, p.url, p.deadline, adminId]);
-      await t("DELETE FROM project_members WHERE project_id = $1", [id]);
-      await t("INSERT INTO project_members SELECT $1, unnest($2::uuid[])", [id, team]);
+      await saveTeam(t, id, me.id, team.map((m) => ({ id: m, task: taskOf(f, m) })));
       await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,'edited the project details')", [id, me.id]);
     });
-    await notify(added.filter((m) => m !== me.id), `${me.name} added you to "${p.title}"`, { projectId: id, path: `/projects/${id}` });
+    const opts = { projectId: id, path: `/projects/${id}` };
+    for (const m of added.filter((m) => m !== me.id)) await notify([m], withTask(`${me.name} shared "${p.title}" with you`, taskOf(f, m)), opts);
+    for (const m of retasked.filter((m) => m !== me.id)) await notify([m], `${me.name} set your responsibility in "${p.title}": ${taskOf(f, m)}`, opts);
     if (adminId !== project.admin_id) await notify([adminId], `You are now the admin of "${p.title}"`, { projectId: id, path: `/projects/${id}` });
     return { ok: "Saved" };
   });
