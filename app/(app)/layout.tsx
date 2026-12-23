@@ -4,6 +4,9 @@ import { NavLink, SignOut } from "@/components/nav";
 import { q } from "@/lib/db";
 import { requireMember } from "@/lib/members";
 
+// Needs the session and runtime secrets, so never prerender it during the build.
+export const dynamic = "force-dynamic";
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const me = await requireMember();
   const [{ n }] = await q<{ n: number }>("SELECT count(*)::int AS n FROM notifications WHERE member_id = $1 AND read_at IS NULL", [me.id]);

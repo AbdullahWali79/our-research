@@ -2,6 +2,9 @@ import { redirect } from "next/navigation";
 import { SignOut } from "@/components/nav";
 import { currentMember } from "@/lib/members";
 
+// Needs the session and runtime secrets, so never prerender it during the build.
+export const dynamic = "force-dynamic";
+
 export default async function Pending() {
   const me = await currentMember();
   if (!me) redirect("/auth/sign-in");
