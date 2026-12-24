@@ -26,6 +26,8 @@ main { max-width: 1120px; margin: auto; padding: 32px 20px 72px; }
 label, .field { display: grid; gap: 5px; font-weight: 500; }
 label small { font-weight: 400; color: var(--soft); }
 input, select, textarea { font: inherit; color: inherit; width: 100%; padding: 9px 11px; border: 1px solid #8496bb; border-radius: 4px; background: #fff; }
+.secret { position: relative; } .secret input { padding-right: 68px; } .secret input::-ms-reveal { display: none; }
+.secret button { position: absolute; inset: 1px 1px 1px auto; width: 60px; font: inherit; font-size: .875rem; font-weight: 600; color: var(--brand); background: none; border: 0; border-radius: 4px; cursor: pointer; } .secret button:hover { text-decoration: underline; }
 textarea { min-height: 96px; resize: vertical; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--brand); flex: none; }
 .checks { display: grid; gap: 2px; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; }

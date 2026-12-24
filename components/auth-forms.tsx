@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { authClient } from "./auth-client";
 
 type Outcome = { error?: { message?: string; code?: string } | null };
@@ -31,9 +31,20 @@ const verifyPath = (email: string) => `/auth/verify-email?email=${encodeURICompo
 const sendCode = (email: string): Promise<Outcome> => call(authClient.emailOtp.sendVerificationOtp({ email, type: "email-verification" }));
 
 const Email = ({ value }: { value?: string }) => <label>Email<input name="email" type="email" autoComplete="email" required defaultValue={value} /></label>;
-const Password = ({ label = "Password", fresh }: { label?: string; fresh?: boolean }) => (
-  <label>{label}<input name="password" type="password" required minLength={fresh ? 8 : undefined} maxLength={128} autoComplete={fresh ? "new-password" : "current-password"} />{fresh && <small>At least 8 characters</small>}</label>
-);
+function Password({ label = "Password", name = "password", fresh }: { label?: string; name?: string; fresh?: boolean }) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <div className="secret">
+        <input id={id} name={name} type={shown ? "text" : "password"} required minLength={fresh ? 8 : undefined} maxLength={128} autoComplete={fresh ? "new-password" : "current-password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        <button type="button" aria-label={`${shown ? "Hide" : "Show"} ${label.toLowerCase()}`} onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"}</button>
+      </div>
+      {fresh && <small className="soft" style={{ fontWeight: 400 }}>At least 8 characters</small>}
+    </div>
+  );
+}
 const Code = () => <label>Code from the email<input name="code" inputMode="numeric" autoComplete="one-time-code" required /></label>;
 
 export function SignIn() {
@@ -127,7 +138,7 @@ export function ChangePassword() {
       if (error) return text(error);
       setDone(true);
     })}>
-      <label>Current password<input name="current" type="password" autoComplete="current-password" required /></label>
+      <Password label="Current password" name="current" />
       <Password label="New password" fresh />{error}{done && <p role="status" className="msg">Password changed. Other devices were signed out.</p>}
       <div><button className="btn" disabled={busy || !ready}>{busy ? "Saving…" : "Change password"}</button></div>
     </form>
