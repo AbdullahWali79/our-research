@@ -9,7 +9,7 @@ import { q, tx, type Tx } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
 import { currentMember, type Member, type Role } from "@/lib/members";
 import { notify } from "@/lib/notify";
-import { canManage, canProgress, getProject, isUuid, saveTeam } from "@/lib/projects";
+import { canEditLink, canManage, canProgress, getProject, isUuid, saveTeam } from "@/lib/projects";
 import { siteUrl } from "@/lib/site";
 import { NEXT_EVENTS, STAGES, SUBMISSION_EVENTS } from "@/lib/stages";
 import { MAX_FILE, objectSize, uploadUrl } from "@/lib/storage";
@@ -45,10 +45,15 @@ function dateOf(f: FormData, key: string, message: string) {
   return date;
 }
 
-function projectFields(f: FormData) {
-  const title = str(f, "title", 300) || fail("Give the project a title.");
+function linkOf(f: FormData) {
   const url = str(f, "url", 2000) || null;
   if (url && !(URL.canParse(url) && /^https?:$/.test(new URL(url).protocol))) fail("The link must start with http:// or https://");
+  return url;
+}
+
+function projectFields(f: FormData) {
+  const title = str(f, "title", 300) || fail("Give the project a title.");
+  const url = linkOf(f);
   const deadline = dateOf(f, "deadline", "Pick a valid deadline.");
   const memberIds = [...new Set(f.getAll("members").filter(isUuid))];
   return { title, url, deadline, memberIds, description: str(f, "description", 10000) };
@@ -132,6 +137,26 @@ export async function editProject(id: string, _: Result, f: FormData): Promise<R
 
 type Locked = { stage: string; holder_id: string; admin_id: string; handover_from: string | null; title: string };
 const LOCK = "SELECT stage, holder_id, admin_id, handover_from, title FROM projects WHERE id = $1 FOR UPDATE";
+
+/** Changes only the project's link. */
+export async function editLink(id: string, _: Result, f: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    if (!(await getProject(me, id))) fail("Project not found.");
+    const url = linkOf(f);
+    const done = await tx(async (t) => {
+      const [p] = await t<Locked>(LOCK, [id]);
+      if (!canEditLink(me, p as never)) fail("You can't change the link now. Ask the project's admin or the person holding it.");
+      const [changed] = await t("UPDATE projects SET url = $2, updated_at = now() WHERE id = $1 AND url IS DISTINCT FROM $2 RETURNING id", [id, url]);
+      if (!changed) return null;
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, url ? "changed the project link" : "removed the project link"]);
+      return p;
+    });
+    if (done && done.holder_id !== me.id)
+      await notify([done.holder_id], `${me.name} ${url ? "changed" : "removed"} the link of "${done.title}"`, { projectId: id, path: `/projects/${id}` });
+    return { ok: "Saved" };
+  });
+}
 
 /** The new holder accepts the project, or returns it with a reason to whoever handed it over. */
 export async function answerHandover(id: string, answer: "accept" | "return", _: Result, f: FormData): Promise<Result> {

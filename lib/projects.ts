@@ -70,6 +70,8 @@ export async function saveTeam(t: Tx, projectId: string, sharedBy: string, team:
 export const canManage = (me: Member, p: Project) => me.role === "superadmin" || p.admin_id === me.id;
 /** The holder works on it only after accepting the handover. */
 export const canProgress = (me: Member, p: Project) => canManage(me, p) || (p.holder_id === me.id && !p.handover_from);
+/** Whoever handed it over can still correct the link until the new holder accepts. */
+export const canEditLink = (me: Member, p: Project) => canProgress(me, p) || p.handover_from === me.id;
 
 // Live queries only carry ids and timestamps; a change makes the page re-read through the checks above.
 export const liveProjects = {

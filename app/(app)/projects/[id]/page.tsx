@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { addComment, answerHandover, editEntry, editProject, setTask, summarize, updateProgress } from "@/app/actions";
+import { addComment, answerHandover, editEntry, editLink, editProject, setTask, summarize, updateProgress } from "@/app/actions";
 import { Form } from "@/components/form";
 import { LiveScope } from "@/components/live-server";
 import { ProjectFields } from "@/components/project-fields";
@@ -9,7 +9,7 @@ import { Upload } from "@/components/upload";
 import { q } from "@/lib/db";
 import { personLabel } from "@/lib/label";
 import { requireMember } from "@/lib/members";
-import { canManage, canProgress, getProject } from "@/lib/projects";
+import { canEditLink, canManage, canProgress, getProject } from "@/lib/projects";
 import { isStuck } from "@/lib/filters";
 import { DONE, STAGE_GROUPS, STAGES } from "@/lib/stages";
 
@@ -85,7 +85,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               <dt>With</dt><dd>{p.holder_name}{sender && <div className="soon small">Not accepted yet</div>}</dd>
               <dt>Admin</dt><dd>{p.admin_name}</dd>
               <dt>Deadline</dt><dd><Deadline p={p} /></dd>
-              <dt>Link</dt><dd>{p.url ? <a href={p.url} target="_blank" rel="noreferrer">{new URL(p.url).hostname}</a> : <span className="soft">None</span>}</dd>
+              <dt>Link</dt><dd>{p.url ? <a href={p.url} target="_blank" rel="noreferrer">{new URL(p.url).hostname}</a> : <span className="soft">None</span>}
+                {canEditLink(me, p) && <details key={p.url ?? ""} style={{ marginTop: 6 }}><summary className="small">Edit</summary>
+                  <Form action={editLink.bind(null, id)} submit="Save" plain><input name="url" type="url" aria-label="Project link" placeholder="https://" maxLength={2000} defaultValue={p.url ?? ""} /></Form></details>}</dd>
               </dl>
             {p.description && <p className="log" style={{ whiteSpace: "pre-wrap", marginTop: 16 }}>{p.description}</p>}
           </section>
