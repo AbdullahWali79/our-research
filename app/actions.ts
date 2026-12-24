@@ -1,7 +1,7 @@
 "use server";
 import { neon } from "@neon/ai-sdk-provider";
 import { generateText } from "ai";
-import { randomInt, randomUUID } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createLogin } from "@/lib/auth";
@@ -12,7 +12,6 @@ import { notify } from "@/lib/notify";
 import { canEditLink, canManage, canProgress, getProject, isUuid, saveTeam } from "@/lib/projects";
 import { siteUrl } from "@/lib/site";
 import { NEXT_EVENTS, STAGES, SUBMISSION_EVENTS } from "@/lib/stages";
-import { MAX_FILE, objectSize, uploadUrl } from "@/lib/storage";
 
 export type Result = { error?: string; ok?: string; login?: { email: string; password: string; emailed: boolean } } | null;
 
@@ -371,36 +370,36 @@ export async function editEntry(id: string, entryId: string, _: Result, f: FormD
   });
 }
 
-export async function startUpload(projectId: string, file: { name: string; size: number; type: string }) {
-  try {
-    const me = await actor();
-    if (!(await getProject(me, projectId))) fail("Project not found.");
-    if (!Number.isInteger(file.size) || file.size <= 0 || file.size > MAX_FILE) fail("Files can be up to 50 MB.");
-    const id = randomUUID();
-    const type = /^[\w.+-]+\/[\w.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
-    return { id, type, url: await uploadUrl(`${projectId}/${id}`, type, file.size) };
-  } catch (e) {
-    if (!(e instanceof UserError)) console.error("[upload]", e);
-    return { error: e instanceof UserError ? e.message : "The upload could not start." };
-  }
-}
-
-export async function finishUpload(projectId: string, id: string, name: string, type: string): Promise<Result> {
+/** Anyone who can see the project can add links for the others. */
+export async function addLink(id: string, _: Result, f: FormData): Promise<Result> {
   return run(async () => {
     const me = await actor();
-    const p = (await getProject(me, projectId)) ?? fail("Project not found.");
-    if (!isUuid(id)) fail("Unknown upload.");
-    const key = `${p.id}/${id}`;
-    const size = await objectSize(key);
-    if (size === null) return fail("The file did not arrive. Try uploading it again.");
-    const clean = String(name).replace(/[\u0000-\u001f/\\]/g, "_").slice(0, 200) || "file";
+    if (!(await getProject(me, id))) fail("Project not found.");
+    const url = linkOf(f) ?? fail("Paste a link first.");
+    const title = str(f, "title", 200);
     await tx(async (t) => {
-      await t(`INSERT INTO files (id, project_id, uploader_id, object_key, name, size, content_type) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [id, p.id, me.id, key, clean, size, String(type).slice(0, 100)]);
-      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [p.id, me.id, `uploaded ${clean}`]);
-      await t("UPDATE projects SET updated_at = now() WHERE id = $1", [p.id]);
+      await t("INSERT INTO links (project_id, added_by, url, title) VALUES ($1,$2,$3,$4)", [id, me.id, url, title]);
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, `added the link ${title || new URL(url).hostname}`]);
+      await t("UPDATE projects SET updated_at = now() WHERE id = $1", [id]);
     });
-    return { ok: "File uploaded" };
+    return { ok: "Link added" };
+  });
+}
+
+/** Whoever added a link can remove it; the project's admin can remove any. */
+export async function removeLink(id: string, linkId: string, _: Result, __: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    const p = (await getProject(me, id)) ?? fail("Project not found.");
+    if (!isUuid(linkId)) fail("Link not found.");
+    await tx(async (t) => {
+      const [row] = await t<{ url: string; title: string }>(
+        "DELETE FROM links WHERE id = $1 AND project_id = $2 AND (added_by = $3 OR $4::boolean) RETURNING url, title", [linkId, id, me.id, canManage(me, p)]);
+      if (!row) return fail("It was already removed, or someone else added it.");
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, `removed the link ${row.title || new URL(row.url).hostname}`]);
+      await t("UPDATE projects SET updated_at = now() WHERE id = $1", [id]);
+    });
+    return { ok: "Link removed" };
   });
 }
 

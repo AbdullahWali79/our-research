@@ -1,6 +1,6 @@
 # Our Research Group
 
-Tracks research projects from topic to publication: who has each project, its stage, deadline, files and history.
+Tracks research projects from topic to publication: who has each project, its stage, deadline, links and history.
 
 - **Superadmin**: adds people, makes admins, activates/deactivates anyone, sees every project.
 - **Admin**: starts projects, sets title, deadline, link and team, approves join requests, adds members.

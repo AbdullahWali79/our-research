@@ -1,11 +1,10 @@
 import { notFound } from "next/navigation";
-import { addComment, answerHandover, editEntry, editLink, editProject, setTask, summarize, updateProgress } from "@/app/actions";
-import { Form } from "@/components/form";
+import { addComment, addLink, answerHandover, editEntry, editLink, editProject, removeLink, setTask, summarize, updateProgress } from "@/app/actions";
+import { Buttons, Form } from "@/components/form";
 import { LiveScope } from "@/components/live-server";
 import { ProjectFields } from "@/components/project-fields";
 import { Deadline, Due, shortDate, Track } from "@/components/project-list";
 import { Submissions, type Submission } from "@/components/submissions";
-import { Upload } from "@/components/upload";
 import { q } from "@/lib/db";
 import { personLabel } from "@/lib/label";
 import { requireMember } from "@/lib/members";
@@ -15,21 +14,21 @@ import { DONE, STAGE_GROUPS, STAGES } from "@/lib/stages";
 
 type Person = { id: string; name: string; email: string; role: string; status: string; in_team: boolean; task: string | null; task_deadline: string | null; task_days: number | null; task_done_at: Date | null; shared_by: string | null; shared_at: Date | null };
 const when = (d: Date) => d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Karachi" });
-const size = (n: number) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const shortUrl = (url: string) => { const u = new URL(url); return u.hostname + (u.pathname === "/" ? "" : u.pathname); };
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const me = await requireMember();
   const { id } = await params;
   const p = await getProject(me, id);
   if (!p) notFound();
-  const [people, log, files, submissions] = await Promise.all([
+  const [people, log, links, submissions] = await Promise.all([
     q<Person>(`SELECT m.id, m.name, m.email, m.role, m.status, pm.member_id IS NOT NULL AS in_team, pm.task, pm.task_deadline, pm.task_done_at,
       pm.task_deadline - (now() AT TIME ZONE 'Asia/Karachi')::date AS task_days, s.name AS shared_by, pm.added_at AS shared_at FROM members m
       LEFT JOIN project_members pm ON pm.member_id = m.id AND pm.project_id = $1
       LEFT JOIN members s ON s.id = pm.added_by
       WHERE m.status = 'active' OR pm.member_id IS NOT NULL OR m.id = $2 ORDER BY m.name`, [id, p.admin_id]),
     q<{ id: string; actor_id: string; name: string; summary: string; body: string; created_at: Date }>(`SELECT a.id, a.actor_id, m.name, a.summary, a.body, a.created_at FROM activity a JOIN members m ON m.id = a.actor_id WHERE project_id = $1 ORDER BY a.created_at DESC LIMIT 200`, [id]),
-    q<{ id: string; name: string; size: string; uploader: string; created_at: Date }>(`SELECT f.id, f.name, f.size, m.name AS uploader, f.created_at FROM files f JOIN members m ON m.id = f.uploader_id WHERE project_id = $1 ORDER BY f.created_at DESC`, [id]),
+    q<{ id: string; url: string; title: string; added_by: string; name: string; created_at: Date }>("SELECT l.id, l.url, l.title, l.added_by, m.name, l.created_at FROM links l JOIN members m ON m.id = l.added_by WHERE l.project_id = $1 ORDER BY l.created_at DESC", [id]),
     q<Submission>(`SELECT s.id, s.journal, s.manuscript_id, s.submitted_on, s.status, s.created_by, coalesce((SELECT json_agg(json_build_object(
         'id', e.id, 'kind', e.kind, 'happened_on', e.happened_on, 'comments', e.comments, 'name', m.name, 'actor_id', e.actor_id) ORDER BY e.created_at)
         FROM submission_events e JOIN members m ON m.id = e.actor_id WHERE e.submission_id = s.id), '[]') AS events
@@ -98,9 +97,13 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 {m.shared_by && <div className="soft">Shared by {m.shared_by}{m.shared_at && `, ${shortDate(m.shared_at)}`}</div>}</div>}
               {m.task && m.id !== p.admin_id && (m.id === me.id || canManage(me, p)) && <div style={{ marginTop: 8 }}><Form key={String(!!m.task_done_at)} action={setTask.bind(null, id, m.id, !m.task_done_at)} submit={m.task_done_at ? "Open again" : "Mark done"} plain /></div>}
             </li>))}</ul></section>
-          <section className="sheet"><h2>Files</h2>
-            {files.length > 0 && <ul className="list" style={{ marginBottom: 18 }}>{files.map((f) => <li key={f.id}><a href={`/api/files/${f.id}`}>{f.name}</a><div className="soft small">{size(Number(f.size))}, {f.uploader}, {when(f.created_at)}</div></li>)}</ul>}
-            <Upload projectId={id} />
+          <section className="sheet"><h2>Links</h2>
+            {links.length > 0 && <ul className="list" style={{ marginBottom: 22 }}>{links.map((l) => <li key={l.id}><a href={l.url} target="_blank" rel="noreferrer">{l.title || shortUrl(l.url)}</a><div className="soft small">{l.name}, {when(l.created_at)}</div>
+              {(l.added_by === me.id || canManage(me, p)) && <div style={{ marginTop: 8 }}><Buttons action={removeLink.bind(null, id, l.id)} options={[{ change: "remove", label: "Remove", plain: true, confirm: "Remove this link?" }]} /></div>}</li>)}</ul>}
+            <Form action={addLink.bind(null, id)} submit="Add link" reset plain>
+              <label>Link<input name="url" type="url" required maxLength={2000} placeholder="https://" /></label>
+              <label>What it is (optional)<input name="title" maxLength={200} /></label>
+            </Form>
           </section>
           <section className="sheet"><h2>AI summary</h2><Form action={summarize.bind(null, id)} submit="Summarise status" plain /></section>
           {canManage(me, p) && (
