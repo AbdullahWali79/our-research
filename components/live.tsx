@@ -18,7 +18,7 @@ export function Live({ sealed, rows, scope, memberId }: { sealed: SealedLiveQuer
   const [first] = useState(sealed);
   const refreshQuery = useCallback(async () => {
     const res = await fetch("/api/live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, memberId }) });
-    if (res.status === 401) window.location.assign("/"); // signed out, deactivated or another account
+    if (res.status === 401) window.location.assign("/dashboard"); // signed out, deactivated or another account
     if (!res.ok) throw new Error("Could not renew live updates");
     return (await res.json()) as SealedLiveQuery<LiveRow>;
   }, [scope, memberId]);

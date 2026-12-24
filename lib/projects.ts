@@ -40,6 +40,25 @@ export const listActivity = (me: Member, actorId: string | null = null) =>
     JOIN members me ON me.id = $1 AND me.status = 'active'
     WHERE ${VISIBLE} AND ($2::uuid IS NULL OR a.actor_id = $2) ORDER BY a.created_at DESC LIMIT 8`, [me.id, actorId]);
 
+export type HistoryEntry = { id: string; project_id: string; actor_id: string; name: string; summary: string; body: string; created_at: Date };
+/** The newest `perProject` entries of each project `me` may see, optionally for one project or one person. */
+export const listHistory = (me: Member, projectId: string | null, actorId: string | null, perProject: number) =>
+  q<HistoryEntry>(`SELECT id, project_id, actor_id, name, summary, body, created_at FROM (
+      SELECT a.id, a.project_id, a.actor_id, actor.name, a.summary, a.body, a.created_at,
+        row_number() OVER (PARTITION BY a.project_id ORDER BY a.created_at DESC, a.id) AS nth
+      FROM activity a JOIN projects p ON p.id = a.project_id JOIN members actor ON actor.id = a.actor_id
+      JOIN members me ON me.id = $1 AND me.status = 'active'
+      WHERE ${VISIBLE} AND ($2::uuid IS NULL OR a.project_id = $2) AND ($3::uuid IS NULL OR a.actor_id = $3)) h
+    WHERE nth <= $4 ORDER BY created_at DESC, id`, [me.id, projectId, actorId, perProject]);
+
+export type Contributor = { project_id: string; actor_id: string; name: string; email: string; n: number };
+/** How many history entries each person has in each project `me` may see, busiest first. */
+export const listContributors = (me: Member) =>
+  q<Contributor>(`SELECT a.project_id, a.actor_id, actor.name, actor.email, count(*)::int AS n
+    FROM activity a JOIN projects p ON p.id = a.project_id JOIN members actor ON actor.id = a.actor_id
+    JOIN members me ON me.id = $1 AND me.status = 'active'
+    WHERE ${VISIBLE} GROUP BY a.project_id, a.actor_id, actor.name, actor.email ORDER BY n DESC, actor.name`, [me.id]);
+
 export type Task = { project_id: string; title: string; member_id: string; name: string; task: string; task_deadline: string | null; days_left: number | null };
 /** Tasks not done yet in open projects `me` may see; with `personId`, only that person's. */
 export const listOpenTasks = (me: Member, personId: string | null = null) =>

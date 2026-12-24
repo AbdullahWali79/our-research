@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { addComment, addLink, answerHandover, editEntry, editLink, editProject, removeLink, setTask, summarize, updateProgress } from "@/app/actions";
 import { Buttons, Form } from "@/components/form";
@@ -41,7 +42,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <title>{`${p.title} | Our Research Group`}</title>
-      <div className="head"><h1>{p.title}</h1></div>
+      <div className="head"><h1>{p.title}</h1><Link className="btn sm plain" href={`/history?project=${id}`}>History</Link></div>
       {mine && <p className="msg" style={{ marginBottom: 20 }}>{mine.shared_by ? <><b>{mine.shared_by}</b> shared this with you{mine.shared_at ? ` on ${shortDate(mine.shared_at)}` : ""}. </> : "This is shared with you. "}Your responsibility: {mine.task ? <b>{mine.task}</b> : "not written yet."}</p>}
       <div className="cols">
         <div>

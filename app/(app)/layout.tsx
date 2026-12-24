@@ -16,6 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <span className="name">Our Research Group</span>
         <NavLink href="/dashboard">Dashboard</NavLink>
         <NavLink href="/projects">Projects</NavLink>
+        <NavLink href="/history">History</NavLink>
         {me.role !== "member" && <NavLink href="/people">People</NavLink>}
         <NavLink href="/alerts">{n ? `Alerts (${n})` : "Alerts"}</NavLink>
         <span className="push" /><NavLink href="/account">{me.name}</NavLink><SignOut />

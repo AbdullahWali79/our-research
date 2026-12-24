@@ -42,7 +42,7 @@ export function SignIn() {
     <form method="post" className="stack" onSubmit={submit(async (v) => {
       const email = v("email").toLowerCase();
       const { error } = await call(authClient.signIn.email({ email, password: v("password") }));
-      if (!error) return go("/");
+      if (!error) return go("/dashboard");
       if (/verif/i.test(`${error.code} ${error.message}`)) { await sendCode(email); return go(verifyPath(email)); }
       return text(error);
     })}>
@@ -77,7 +77,7 @@ export function VerifyEmail() {
     <form method="post" className="stack" onSubmit={submit(async (v) => {
       const { error } = await call(authClient.emailOtp.verifyEmail({ email: v("email").toLowerCase(), otp: v("code") }));
       if (error) return text(error);
-      go("/");
+      go("/dashboard");
     })}>
       <Email value={email} /><Code />{error}{note && <p role="status" className="msg">{note}</p>}
       <div className="row">
@@ -108,7 +108,7 @@ export function ForgotPassword() {
       const { error } = await call(authClient.emailOtp.resetPassword({ email, otp: v("code"), password: v("password") }));
       if (error) return text(error);
       const signedIn = await call(authClient.signIn.email({ email, password: v("password") }));
-      go(signedIn.error ? "/auth/sign-in" : "/");
+      go(signedIn.error ? "/auth/sign-in" : "/dashboard");
     })}>
       <p className="msg">If {email} has a login, a code is on its way. Check spam too.</p>
       <Code /><Password label="New password" fresh />{error}
