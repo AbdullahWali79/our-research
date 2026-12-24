@@ -2,9 +2,10 @@
 import { useEffect, useState } from "react";
 
 const KEY = "reloaded-at";
-const isLoadFailure = (e: unknown) => e instanceof Error && (e.name === "ChunkLoadError" || /loading (css )?chunk|connection closed|failed to fetch/i.test(e.message));
+// React error 412 is "Connection closed": the page was cut off on its way here.
+const isLoadFailure = (e: unknown) => e instanceof Error && (e.name === "ChunkLoadError" || /loading (css )?chunk|connection closed|react error #412|failed to fetch/i.test(e.message));
 
-/** Shown when a page breaks. A script that did not arrive (slow network, or a new version went live) gets one automatic reload. */
+/** Shown when a page breaks. A page or script that did not fully arrive (slow network, or a new version went live) gets one automatic reload. */
 export default function ErrorPage({ error }: { error: unknown }) {
   const [reloading, setReloading] = useState(false);
   useEffect(() => {

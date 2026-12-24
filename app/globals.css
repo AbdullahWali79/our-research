@@ -4,7 +4,7 @@
   --brand: #0664b9; --brand-dark: #00216e; --wash: #e1ecfb; --late: #a82a1e; --late-wash: #fbe9e6; --soon: #8a5a00;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 var(--font), system-ui, sans-serif; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 var(--font, system-ui), system-ui, sans-serif; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.75rem; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
 h2 { font-size: 1.1rem; font-weight: 600; }

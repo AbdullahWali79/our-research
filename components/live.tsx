@@ -2,7 +2,7 @@
 import { createRealtimeClient, type SealedLiveQuery } from "@neon/realtime/client";
 import { RealtimeProvider, useLiveQuery } from "@neon/realtime-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useRef, useState } from "react";
 import type { LiveRow } from "@/lib/live";
 
 export function LiveRoot({ url, children }: { url: string; children: React.ReactNode }) {
@@ -12,8 +12,18 @@ export function LiveRoot({ url, children }: { url: string; children: React.React
 
 const fingerprint = (rows: readonly LiveRow[]) => rows.map((r) => `${r.id} ${r.version}`).sort().join();
 
+const Stopped = () => <p className="msg bad small">Live updates stopped. Reload the page to see new changes.</p>;
+
+type LiveProps = { sealed: SealedLiveQuery<LiveRow>; rows: LiveRow[]; scope: string; memberId: string };
+/** Live updates are an extra: when they fail, the page itself must stay. */
+export class Live extends Component<LiveProps, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <Stopped /> : <Subscription {...this.props} />; }
+}
+
 /** Subscribes to a sealed query and re-renders the page from the server whenever its rows change. */
-export function Live({ sealed, rows, scope, memberId }: { sealed: SealedLiveQuery<LiveRow>; rows: LiveRow[]; scope: string; memberId: string }) {
+function Subscription({ sealed, rows, scope, memberId }: LiveProps) {
   const router = useRouter();
   const [first] = useState(sealed);
   const refreshQuery = useCallback(async () => {
@@ -30,5 +40,5 @@ export function Live({ sealed, rows, scope, memberId }: { sealed: SealedLiveQuer
     seen.current = signature;
     router.refresh();
   }, [signature, router]);
-  return status === "error" ? <p className="msg bad small">Live updates stopped. Reload the page to see new changes.</p> : <span hidden data-live={scope.length === 36 ? "project" : scope} data-status={status} />;
+  return status === "error" ? <Stopped /> : <span hidden data-live={scope.length === 36 ? "project" : scope} data-status={status} />;
 }
