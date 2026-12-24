@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { addComment, answerHandover, editProject, setTask, summarize, updateProgress } from "@/app/actions";
+import { addComment, answerHandover, editEntry, editProject, setTask, summarize, updateProgress } from "@/app/actions";
 import { Form } from "@/components/form";
 import { LiveScope } from "@/components/live-server";
 import { ProjectFields } from "@/components/project-fields";
@@ -28,10 +28,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       LEFT JOIN project_members pm ON pm.member_id = m.id AND pm.project_id = $1
       LEFT JOIN members s ON s.id = pm.added_by
       WHERE m.status = 'active' OR pm.member_id IS NOT NULL OR m.id = $2 ORDER BY m.name`, [id, p.admin_id]),
-    q<{ id: string; name: string; summary: string; body: string; created_at: Date }>(`SELECT a.id, m.name, a.summary, a.body, a.created_at FROM activity a JOIN members m ON m.id = a.actor_id WHERE project_id = $1 ORDER BY a.created_at DESC LIMIT 200`, [id]),
+    q<{ id: string; actor_id: string; name: string; summary: string; body: string; created_at: Date }>(`SELECT a.id, a.actor_id, m.name, a.summary, a.body, a.created_at FROM activity a JOIN members m ON m.id = a.actor_id WHERE project_id = $1 ORDER BY a.created_at DESC LIMIT 200`, [id]),
     q<{ id: string; name: string; size: string; uploader: string; created_at: Date }>(`SELECT f.id, f.name, f.size, m.name AS uploader, f.created_at FROM files f JOIN members m ON m.id = f.uploader_id WHERE project_id = $1 ORDER BY f.created_at DESC`, [id]),
-    q<Submission>(`SELECT s.id, s.journal, s.manuscript_id, s.submitted_on, s.status, coalesce((SELECT json_agg(json_build_object(
-        'id', e.id, 'kind', e.kind, 'happened_on', e.happened_on, 'comments', e.comments, 'name', m.name) ORDER BY e.created_at)
+    q<Submission>(`SELECT s.id, s.journal, s.manuscript_id, s.submitted_on, s.status, s.created_by, coalesce((SELECT json_agg(json_build_object(
+        'id', e.id, 'kind', e.kind, 'happened_on', e.happened_on, 'comments', e.comments, 'name', m.name, 'actor_id', e.actor_id) ORDER BY e.created_at)
         FROM submission_events e JOIN members m ON m.id = e.actor_id WHERE e.submission_id = s.id), '[]') AS events
       FROM submissions s WHERE s.project_id = $1 ORDER BY s.created_at DESC`, [id]),
   ]);
@@ -67,11 +67,13 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               </Form>
             </section>
           )}
-          <Submissions projectId={id} submissions={submissions} canEdit={canProgress(me, p)} closed={["accepted", "published", "cancelled"].includes(p.stage)} />
+          <Submissions projectId={id} submissions={submissions} meId={me.id} canEdit={canProgress(me, p)} closed={["accepted", "published", "cancelled"].includes(p.stage)} />
           <section className="sheet"><h2>Comments and history</h2>
             <Form action={addComment.bind(null, id)} submit="Comment" reset plain><textarea name="body" aria-label="Comment" required maxLength={5000} /></Form>
             <ul className="list log" style={{ marginTop: 22 }}>
-              {log.map((a) => <li key={a.id}><b>{a.name}</b> {a.summary} <span className="soft small">{when(a.created_at)}</span>{a.body && <p>{a.body}</p>}</li>)}
+              {log.map((a) => <li key={a.id}><b>{a.name}</b> {a.summary} <span className="soft small">{when(a.created_at)}</span>{a.body && <p>{a.body}</p>}
+                {a.body && a.actor_id === me.id && <details key={a.body} style={{ marginTop: 6 }}><summary className="small">Edit</summary>
+                  <Form action={editEntry.bind(null, id, a.id)} submit="Save" plain><textarea name="body" aria-label="Edit your text" required maxLength={5000} defaultValue={a.body} /></Form></details>}</li>)}
             </ul>
           </section>
         </div>

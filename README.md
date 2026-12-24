@@ -6,6 +6,7 @@ Tracks research projects from topic to publication: who has each project, its st
 - **Admin**: starts projects, sets title, deadline, link and team, approves join requests, adds members.
 - **Member**: sees projects they are in, marks their own task done; the person holding a project changes its stage and hands it over. The new holder accepts it or sends it back with a reason.
 - **Journal submissions**: one open at a time. A rejection returns the project to "Final draft" for the next journal; the old record stays.
+- **Fixing mistakes**: everyone can edit their own comments, notes, recorded reviewer comments and submissions, for example to replace a wrong link. The history shows that an edit was made.
 - **Stuck**: open, not waiting for a journal, no update for 7 days. The admin is alerted after 7 and 14 days.
 - **Deadline reminders**: daily from 3 days before to 3 days after, then weekly.
 

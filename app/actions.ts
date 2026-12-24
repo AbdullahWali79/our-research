@@ -201,14 +201,14 @@ const submissionFields = (f: FormData) => ({
   journal: str(f, "journal", 300) || fail("Enter the journal's name."), manuscript: str(f, "manuscript", 100), on: pastDate(f, "submitted_on"),
 });
 
-/** Locks the project, checks the person may work on it, runs `fn`, writes the history line and tells the team. */
-async function onSubmission(id: string, fn: (t: Tx, p: Locked, me: Member) => Promise<{ summary: string; stage?: string; note?: string }>): Promise<Result> {
+/** Locks the project, checks the person may work on it (or, with `isOwn`, wrote the entry), runs `fn`, writes the history line and tells the team. */
+async function onSubmission(id: string, fn: (t: Tx, p: Locked, me: Member) => Promise<{ summary: string; stage?: string; note?: string }>, isOwn?: (t: Tx, me: Member) => Promise<boolean>): Promise<Result> {
   return run(async () => {
     const me = await actor();
     if (!(await getProject(me, id))) fail("Project not found.");
     const done = await tx(async (t) => {
       const [p] = await t<Locked>(LOCK, [id]);
-      if (!canProgress(me, p as never)) fail("Only the project's admin or the person holding it can change its submissions.");
+      if (!canProgress(me, p as never) && !(await isOwn?.(t, me))) fail("Only the project's admin, the person holding it or whoever added this can change it.");
       const r = await fn(t, p, me);
       await t("UPDATE projects SET stage = coalesce($2, stage), updated_at = now() WHERE id = $1", [id, r.stage ?? null]);
       await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, r.summary]);
@@ -231,7 +231,7 @@ export async function addSubmission(id: string, _: Result, f: FormData): Promise
   });
 }
 
-/** Corrects a submission, for example when the journal sends the manuscript ID later. */
+/** Corrects a submission, for example when the journal sends the manuscript ID later. Whoever added it can still do this after handing the project over. */
 export async function editSubmission(id: string, submissionId: string, _: Result, f: FormData): Promise<Result> {
   return onSubmission(id, async (t) => {
     const s = submissionFields(f);
@@ -241,6 +241,25 @@ export async function editSubmission(id: string, submissionId: string, _: Result
     const [row] = await t("UPDATE submissions SET journal = $3, manuscript_id = $4, submitted_on = $5 WHERE id = $1 AND project_id = $2 RETURNING id", [submissionId, id, s.journal, s.manuscript, s.on]);
     if (!row) fail("Submission not found.");
     return { summary: `corrected the submission to ${s.journal}` };
+  }, async (t, me) => isUuid(submissionId) && (await t("SELECT 1 FROM submissions WHERE id = $1 AND project_id = $2 AND created_by = $3", [submissionId, id, me.id])).length > 0);
+}
+
+/** Corrects the reviewer comments of a decision; only the person who recorded it can. */
+export async function editDecision(id: string, eventId: string, _: Result, f: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    if (!(await getProject(me, id))) fail("Project not found.");
+    if (!isUuid(eventId)) fail("Decision not found.");
+    const comments = str(f, "comments", 20000);
+    await tx(async (t) => {
+      const [row] = await t<{ journal: string }>(
+        `UPDATE submission_events e SET comments = $4 FROM submissions s
+         WHERE s.id = e.submission_id AND e.id = $1 AND s.project_id = $2 AND e.actor_id = $3 RETURNING s.journal`, [eventId, id, me.id, comments]);
+      if (!row) return fail("Only the person who recorded this can edit it.");
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, `edited the reviewer comments from ${row.journal}`]);
+      await t("UPDATE projects SET updated_at = now() WHERE id = $1", [id]);
+    });
+    return { ok: "Saved" };
   });
 }
 
@@ -306,6 +325,24 @@ export async function addComment(id: string, _: Result, f: FormData): Promise<Re
     });
     await notify([p.admin_id, p.holder_id].filter((m) => m !== me.id), `${me.name} commented on "${p.title}"`, { projectId: id, path: `/projects/${id}`, note: body });
     return { ok: "Comment added" };
+  });
+}
+
+/** Corrects a comment, note or reason, for example a wrong link; only the person who wrote it can. */
+export async function editEntry(id: string, entryId: string, _: Result, f: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await actor();
+    if (!(await getProject(me, id))) fail("Project not found.");
+    if (!isUuid(entryId)) fail("Comment not found.");
+    const body = str(f, "body", 5000) || fail("The text can't be empty.");
+    await tx(async (t) => {
+      const [row] = await t<{ summary: string }>(
+        "UPDATE activity SET body = $4 WHERE id = $1 AND project_id = $2 AND actor_id = $3 AND body <> '' RETURNING summary", [entryId, id, me.id, body]);
+      if (!row) return fail("Only the person who wrote this can edit it.");
+      await t("INSERT INTO activity (project_id, actor_id, summary) VALUES ($1,$2,$3)", [id, me.id, row.summary === "commented" ? "edited their comment" : "edited their note"]);
+      await t("UPDATE projects SET updated_at = now() WHERE id = $1", [id]);
+    });
+    return { ok: "Saved" };
   });
 }
 
