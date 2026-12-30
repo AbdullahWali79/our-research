@@ -51,6 +51,20 @@ export const listHistory = (me: Member, projectId: string | null, actorId: strin
       WHERE ${VISIBLE} AND ($2::uuid IS NULL OR a.project_id = $2) AND ($3::uuid IS NULL OR a.actor_id = $3)) h
     WHERE nth <= $4 ORDER BY created_at DESC, id`, [me.id, projectId, actorId, perProject]);
 
+export type LatestEntry = HistoryEntry & { title: string };
+// Shared by the feed and its count, so the number on the tab always agrees with the list. $2 project, $3 person, $4 words in the title.
+const FEED = `FROM activity a JOIN projects p ON p.id = a.project_id JOIN members actor ON actor.id = a.actor_id
+    JOIN members me ON me.id = $1 AND me.status = 'active'
+    WHERE ${VISIBLE} AND ($2::uuid IS NULL OR a.project_id = $2) AND ($3::uuid IS NULL OR a.actor_id = $3)
+      AND strpos(lower(p.title), lower($4::text)) > 0`;
+/** The newest entries across all projects `me` may see, in one list. */
+export const listLatest = (me: Member, projectId: string | null, actorId: string | null, search: string, limit: number) =>
+  q<LatestEntry>(`SELECT a.id, a.project_id, p.title, a.actor_id, actor.name, a.summary, a.body, a.created_at
+    ${FEED} ORDER BY a.created_at DESC, a.id LIMIT $5`, [me.id, projectId, actorId, search, limit]);
+export const countToday = async (me: Member, projectId: string | null, actorId: string | null, search: string) =>
+  (await q<{ n: number }>(`SELECT count(*)::int AS n ${FEED}
+      AND a.created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi'`, [me.id, projectId, actorId, search]))[0].n;
+
 export type Contributor = { project_id: string; actor_id: string; name: string; email: string; n: number };
 /** How many history entries each person has in each project `me` may see, busiest first. */
 export const listContributors = (me: Member) =>
